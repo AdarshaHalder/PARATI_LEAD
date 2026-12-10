@@ -1,0 +1,13 @@
+{
+  "name": "zynth-leadfinder",
+  "private": true,
+  "description": "Zynth.ai lead finder: search B2B leads by industry, sector and buying intent across Apollo, Hunter, Google (LinkedIn), Google Jobs and Meta Ad Library",
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix client install",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build": "npm --prefix client run build && npm --prefix server run build",
+    "start": "npm --prefix server start",
+    "test": "npm --prefix server test"
+  }
+}
