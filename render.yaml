@@ -1,0 +1,43 @@
+# Render Blueprint: one Docker web service (Express serves the API and the built React app).
+# In Render: New → Blueprint → pick this repo. Secrets marked sync: false are asked for once.
+services:
+  - type: web
+    name: zynth-lead-finder
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: APP_PASSWORD
+        sync: false
+      - key: SERPAPI_API_KEY
+        sync: false
+      - key: DEEPSEEK_API_KEY
+        sync: false
+      - key: DEEPSEEK_MODEL
+        value: deepseek-chat
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: AI_MODEL
+        value: gpt-4o-mini
+      - key: COMPOSIO_API_KEY
+        sync: false
+      - key: COMPOSIO_USER_ID
+        value: zynth-leadfinder
+      - key: GOOGLE_SHEET_WEBHOOK_URL
+        sync: false
+      - key: GOOGLE_SHEET_TOKEN
+        sync: false
+      - key: GOOGLE_SHEET_URL
+        sync: false
+      - key: APOLLO_API_KEY
+        sync: false
+      - key: HUNTER_API_KEY
+        sync: false
+      - key: META_ACCESS_TOKEN
+        sync: false
+      - key: PROVIDER_TIMEOUT_MS
+        value: "45000"

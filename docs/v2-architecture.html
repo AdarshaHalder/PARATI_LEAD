@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lead finder v2 architecture</title>
+<meta name="claude:search" content="Architecture and data-flow explainer for version 2 of a B2B lead finder that finds companies, buying signals and decision makers from Google's index of public LinkedIn pages. It shows a system diagram of the browser, the Express server and the external services, the three search steps with example queries, the AI scoring chain and quality and value rules, the lead record and the API. Reads like an engineering design doc or system overview.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&family=Red+Hat+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#ffffff,#070f26);--ink:light-dark(#0e1a33,#e8ecf6);--muted:light-dark(#55607a,#9aa6c2);
+  --band:#0b1f4b;--bandInk:#ffffff;--panel:light-dark(#f3f5fa,#0f1b3d);--line:light-dark(#d6dbe8,#22305a);
+  --accent:#e0115f;--accentSoft:light-dark(#fde7f0,#3a0d22);--blue:light-dark(#0b1f4b,#9db4ff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Red Hat Text",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Red Hat Display",system-ui,sans-serif;line-height:1.08;margin:0}
+h1{font-size:clamp(32px,5vw,50px);font-weight:800}
+h2{font-size:clamp(24px,3vw,32px);font-weight:800;margin-bottom:10px}
+h3{font-size:19px;font-weight:700}
+p{margin:0 0 12px;max-width:70ch}
+a{color:var(--accent)}
+code,pre{font-family:"Red Hat Mono",ui-monospace,monospace;font-size:13.5px}
+code{overflow-wrap:anywhere;background:var(--panel);padding:1px 5px;border-radius:4px}
+pre{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0 0;white-space:pre-wrap;word-break:break-word}
+.band{padding-block:clamp(28px,4vw,60px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.top{background:var(--band);color:var(--bandInk)}
+.top p{color:#d6def2;font-size:17px}
+.top code{background:#1b3270;color:#fff}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-top:22px}
+.stat{border-top:3px solid #3b5bb5;padding-top:8px}
+.stat b{display:block;font:800 34px/1 "Red Hat Display",sans-serif;color:#fff}
+.stat.hot b{color:#ff5c9a}.stat.hot{border-color:var(--accent)}
+.stat span{color:#c4cee8;font-size:14px}
+.note{font-size:13px;color:var(--muted)}
+.top .note{color:#9fb0d8}
+nav.scroll{display:flex;gap:6px;overflow-x:auto;padding:10px max(5vw,16px);border-bottom:1px solid var(--line);background:var(--bg)}
+nav.scroll a{flex:none;text-decoration:none;color:var(--ink);font-size:14px;padding:8px 12px;border-radius:999px;border:1px solid var(--line);min-height:40px;display:inline-flex;align-items:center}
+nav.scroll a:hover,nav.scroll a:focus-visible{border-color:var(--accent);color:var(--accent);outline:none}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:2}}
+section.band{border-bottom:1px solid var(--line)}
+figure{margin:18px 0 0}
+figcaption{font-size:14px;color:var(--muted);margin-top:8px;max-width:80ch}
+.fig{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px}
+svg.arch{display:block;width:100%;min-width:760px;height:auto;color:var(--ink)}
+svg text{font-family:"Red Hat Text",sans-serif;fill:currentColor}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px;margin-top:18px}
+.step{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:8px}
+.step .n{font:800 15px "Red Hat Display",sans-serif;color:var(--accent)}
+.step dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:4px 10px;font-size:14.5px}
+.step dt{color:var(--muted)}.step dd{margin:0}
+.cost{margin-top:auto;font-weight:600;font-size:14px}
+.cost em{font-style:normal;color:var(--accent)}
+.flow{display:flex;flex-wrap:wrap;gap:6px;align-items:stretch;margin-top:16px}
+.flow div{flex:1 1 140px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:14px}
+.flow div b{display:block;font-family:"Red Hat Display",sans-serif;font-size:16px}
+.flow div.on{border-color:var(--accent);background:var(--accentSoft)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:24px;margin-top:14px}
+.chain{display:flex;flex-direction:column;gap:8px}
+.chain div{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--panel)}
+.chain div b{font-family:"Red Hat Display",sans-serif}
+.tiers{display:flex;height:44px;border-radius:8px;overflow:hidden;margin:10px 0 4px;font-weight:600;font-size:14px}
+.tiers div{display:flex;align-items:center;padding:0 10px;color:#fff}
+.scale{display:flex;justify-content:space-between;font-size:13px;color:var(--muted)}
+table{width:100%;border-collapse:collapse;font-size:14.5px}
+th{text-align:left;font-weight:600;color:var(--muted);border-bottom:2px solid var(--line);padding:8px 10px}
+td{border-bottom:1px solid var(--line);padding:8px 10px;vertical-align:top}
+.scroll{overflow-x:auto}
+ul.risks{list-style:none;padding:0;margin:14px 0 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+ul.risks li{border-left:3px solid var(--accent);padding:6px 0 6px 12px}
+ul.risks b{display:block}
+html{scroll-padding-top:72px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--muted)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band top">
+  <div class="wrap">
+    <h1>Lead finder v2: LinkedIn leads in three steps</h1>
+    <p style="margin-top:14px">v2 finds buyers for a WhatsApp B2B offer from Google's index of public LinkedIn pages, never from LinkedIn itself. It runs in three steps (companies, buying signals, decision makers). Every lead is scored by AI against what you sell and marked for quality and value, then sent to a Google Sheet for Clay to find emails.</p>
+    <div class="stats">
+      <div class="stat"><b>13</b><span>companies from 2 searches</span></div>
+      <div class="stat"><b>+20</b><span>signal leads (jobs, posts) from 3 searches</span></div>
+      <div class="stat"><b>10</b><span>decision makers at 3 companies, 3 searches</span></div>
+      <div class="stat hot"><b>72</b><span>top score: founder of a dental group, Hot</span></div>
+    </div>
+    <p class="note" style="margin-top:12px">Figures from one test run: Healthcare › Dental, Kolkata, 8 SerpAPI searches in all.</p>
+  </div>
+</header>
+
+<nav class="scroll" aria-label="Sections">
+  <a href="#system">System</a><a href="#flow">Data flow</a><a href="#scoring">Scoring</a><a href="#record">Lead record</a><a href="#api">API</a><a href="#limits">Limits</a><a href="#files">Config &amp; files</a>
+</nav>
+
+<section class="band" id="system">
+  <div class="wrap">
+    <h2>One browser page, one Express server, four outside services</h2>
+    <p>The browser never calls an outside service. It sends the search form and the leads you picked to the server; the server holds every key, spends SerpAPI searches against a per-step budget, and returns scored leads.</p>
+    <figure>
+      <div class="fig">
+        <svg class="arch" viewBox="0 0 1000 560" role="img" aria-label="The React page posts each step to the Express v2 routes; the server queries SerpAPI for public LinkedIn pages, merges and scores leads with OpenAI then DeepSeek, and sends picked leads to a Google Sheet that Clay enriches.">
+          <defs>
+            <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+            <marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e0115f"/></marker>
+          </defs>
+          <g fill="none" stroke="currentColor" stroke-width="1.5">
+            <rect x="20" y="40" width="230" height="480" rx="12" stroke-dasharray="5 4" opacity=".6"/>
+            <rect x="300" y="40" width="400" height="480" rx="12" stroke-dasharray="5 4" opacity=".6"/>
+            <rect x="750" y="40" width="230" height="480" rx="12" stroke-dasharray="5 4" opacity=".6"/>
+          </g>
+          <g font-size="13" font-weight="600" opacity=".75">
+            <text x="35" y="30">Browser · React + Vite :5174</text>
+            <text x="315" y="30">Server · Express :4100</text>
+            <text x="765" y="30">Outside services</text>
+          </g>
+
+          <g stroke="currentColor" stroke-width="1.5" fill="var(--bg)">
+            <rect x="40" y="70" width="190" height="150" rx="8"/>
+            <rect x="40" y="250" width="190" height="60" rx="8"/>
+            <rect x="40" y="400" width="190" height="70" rx="8"/>
+
+            <rect x="320" y="70" width="360" height="70" rx="8"/>
+            <rect x="320" y="170" width="360" height="70" rx="8"/>
+            <rect x="320" y="270" width="360" height="50" rx="8"/>
+            <rect x="320" y="350" width="360" height="60" rx="8" stroke="#e0115f" stroke-width="2"/>
+            <rect x="320" y="440" width="360" height="56" rx="8"/>
+
+            <rect x="770" y="80" width="190" height="80" rx="8"/>
+            <rect x="770" y="310" width="190" height="44" rx="8"/>
+            <rect x="770" y="370" width="190" height="44" rx="8"/>
+            <rect x="770" y="440" width="190" height="34" rx="8"/>
+            <rect x="770" y="484" width="190" height="30" rx="8"/>
+          </g>
+
+          <g font-size="13">
+            <text x="54" y="94" font-weight="700">LinkedInFinder.tsx</text>
+            <text x="54" y="118">1 · Find companies</text>
+            <text x="54" y="140">2 · Buying signals</text>
+            <text x="54" y="162">3 · Decision makers</text>
+            <text x="54" y="190" opacity=".7">picks, tier filter,</text>
+            <text x="54" y="207" opacity=".7">searches counter</text>
+            <text x="54" y="274" font-weight="700">main.tsx · tabs</text>
+            <text x="54" y="294" opacity=".7">v2 LinkedIn / v1 all sources</text>
+            <text x="54" y="424" font-weight="700">sheet.ts · csv.ts</text>
+            <text x="54" y="446" opacity=".7">Add to sheet, CSV</text>
+
+            <text x="334" y="96" font-weight="700">routes/v2.ts</text>
+            <text x="334" y="118">POST /companies · /signals · /people</text>
+            <text x="334" y="134" opacity=".7">validate, resolve query, Budget per step</text>
+            <text x="334" y="196" font-weight="700">v2/linkedin.ts</text>
+            <text x="334" y="216">build site: queries, parse results into</text>
+            <text x="334" y="232" opacity=".7">company, job, post and person leads</text>
+            <text x="334" y="292" font-weight="700">pipeline/merge.ts</text>
+            <text x="334" y="310" opacity=".7">dedupe, copy company signals to people</text>
+            <text x="334" y="374" font-weight="700">pipeline/score.ts</text>
+            <text x="334" y="396">AI score + reasons · tier · value</text>
+            <text x="334" y="464" font-weight="700">integrations/googleSheet.ts</text>
+            <text x="334" y="484" opacity=".7">POST /api/sheet · Clay-ready rows</text>
+
+            <text x="784" y="104" font-weight="700">SerpAPI · Google</text>
+            <text x="784" y="124">public LinkedIn pages:</text>
+            <text x="784" y="142" opacity=".7">/company /jobs/view /posts /in</text>
+            <text x="784" y="337" font-weight="700">OpenAI gpt-4o-mini</text>
+            <text x="784" y="397" font-weight="700">DeepSeek deepseek-chat</text>
+            <text x="784" y="462" font-weight="700">Apps Script → Sheet</text>
+            <text x="784" y="504" font-weight="700">Clay · emails</text>
+          </g>
+
+          <g stroke="currentColor" stroke-width="1.6" fill="none" marker-end="url(#ar)">
+            <path d="M230,110 L318,100"/>
+            <path d="M318,125 L232,160"/>
+            <path d="M500,140 L500,168"/>
+            <path d="M500,240 L500,268"/>
+            <path d="M500,320 L500,348"/>
+            <path d="M680,190 L768,115"/>
+            <path d="M768,140 L682,215"/>
+            <path d="M680,395 L768,396"/>
+            <path d="M230,435 L318,465"/>
+            <path d="M680,468 L768,458"/>
+            <path d="M865,474 L865,482"/>
+          </g>
+          <path d="M680,370 L768,334" stroke="#e0115f" stroke-width="2" fill="none" marker-end="url(#ara)"/>
+          <g font-size="12">
+            <text x="240" y="92">query + picks</text>
+            <text x="236" y="166">scored leads,</text>
+            <text x="236" y="181">searches used</text>
+            <text x="508" y="158">query</text>
+            <text x="508" y="258">raw leads</text>
+            <text x="508" y="338">merged</text>
+            <text x="700" y="140">site: query</text>
+            <text x="694" y="226">organic_results</text>
+            <text x="688" y="340" fill="#e0115f">1st try</text>
+            <text x="688" y="414">if OpenAI fails</text>
+            <text x="236" y="470">leads</text>
+            <text x="690" y="478">rows + token</text>
+          </g>
+        </svg>
+      </div>
+      <figcaption>Each step is one round trip: the page posts the form (and, for steps 2 and 3, the leads you picked), the server spends at most its step budget of SerpAPI searches, merges and scores, and returns leads best-first. OpenAI is tried first; when it fails on credit or key, DeepSeek scores instead, and keyword rules cover anything neither scored.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="band" id="flow">
+  <div class="wrap">
+    <h2>Data flow: each step narrows the market to people worth a message</h2>
+    <div class="flow" aria-label="Pipeline">
+      <div><b>Form</b>industry, sector, size, location, signals, what you sell</div>
+      <div><b>Companies</b>LinkedIn company pages</div>
+      <div><b>Signals</b>hiring + posts merged in</div>
+      <div><b>People</b>decision makers at picks</div>
+      <div class="on"><b>Sheet → Clay</b>emails found later</div>
+    </div>
+
+    <div class="steps">
+      <article class="step">
+        <span class="n">Step 1</span><h3>Companies</h3>
+        <dl>
+          <dt>Query</dt><dd>sector keywords × locations × LinkedIn size band, one query per band chosen</dd>
+          <dt>Parses</dt><dd>name, page URL, followers ("1.2K+ followers"), location found in the snippet</dd>
+          <dt>Returns</dt><dd>company leads, size band set only when one band was searched</dd>
+        </dl>
+        <pre>site:linkedin.com/company ("dental clinic" OR "dentistry") ("Kolkata") ("11-50 employees")</pre>
+        <div class="cost">Up to <em>8 searches</em> · 1–3 pages per band, max 4 bands</div>
+      </article>
+      <article class="step">
+        <span class="n">Step 2</span><h3>Buying signals</h3>
+        <dl>
+          <dt>Jobs</dt><dd>sector × support / front-desk / telecaller roles: "Front Desk Executive at Clinic X" becomes a hiring signal on company X</dd>
+          <dt>Posts</dt><dd>sector × WhatsApp / customer support topics: the post author (person or company, read from the URL) becomes a lead with a post signal</dd>
+          <dt>Deep (optional)</dt><dd>one query per picked company for its own posts and job ads</dd>
+        </dl>
+        <pre>site:linkedin.com/jobs/view ("dental clinic" OR …) ("customer support executive" OR "telecaller" OR …) ("Kolkata")
+site:linkedin.com/posts ("dental clinic" OR …) ("whatsapp" OR "customer support" OR …) ("Kolkata")</pre>
+        <div class="cost">Up to <em>4 searches</em> · +1 per picked company when deep (max 10)</div>
+      </article>
+      <article class="step">
+        <span class="n">Step 3</span><h3>Decision makers</h3>
+        <dl>
+          <dt>Query</dt><dd>one per picked company: its exact name × target titles (Founder, Owner, CEO, Head of Customer Support…)</dd>
+          <dt>Keeps</dt><dd>only results whose title or snippet names that company</dd>
+          <dt>Adds</dt><dd>the company's hiring and post signals, size and followers, copied onto each person</dd>
+        </dl>
+        <pre>site:linkedin.com/in "Dental World" ("Founder" OR "Owner" OR "CEO" OR …) ("Kolkata")</pre>
+        <div class="cost"><em>1 search per company</em> · max 15</div>
+      </article>
+      <article class="step">
+        <span class="n">Step 4</span><h3>Sheet → Clay</h3>
+        <dl>
+          <dt>Sends</dt><dd>picked companies or all people to <code>/api/sheet</code>; the server builds rows with Lead Key, Quality, Value, first/last name, domain, LinkedIn URL</dd>
+          <dt>Sheet</dt><dd>Apps Script appends to the Leads tab and skips any Lead Key already there</dd>
+          <dt>Clay</dt><dd>reads the tab and finds emails from name + domain or LinkedIn URL</dd>
+        </dl>
+        <div class="cost"><em>0 searches</em> · needs GOOGLE_SHEET_WEBHOOK_URL; CSV works without it</div>
+      </article>
+    </div>
+    <p class="note" style="margin-top:12px">Every Google page costs one SerpAPI search. The page shows the maximum before each step and counts what was used in the top bar. A timed-out search is retried once.</p>
+  </div>
+</section>
+
+<section class="band" id="scoring">
+  <div class="wrap">
+    <h2>Scoring: AI judges fit against what you sell, rules back it up</h2>
+    <div class="cols">
+      <div>
+        <h3>Who scores a batch of 20 leads</h3>
+        <div class="chain" style="margin-top:10px">
+          <div><b>1 · OpenAI gpt-4o-mini</b> — structured JSON output. A 401/402/403/429 (no credit, bad key, rate limit) drops it for the rest of the search.</div>
+          <div><b>2 · DeepSeek deepseek-chat</b> — JSON mode, shape checked by the server. Same drop rule.</div>
+          <div><b>3 · Keyword rules</b> — every point explained: title match, sector, hiring (+15), post about the signal (+12), size band, reviews, own website.</div>
+        </div>
+        <p style="margin-top:12px">The prompt carries the "What you sell" text from the form (default: the WhatsApp Business API offer), the buyer titles, pain points and disqualifiers. Companies that sell a competing product are told to score under 30: in the test run a WhatsApp API agency and an AI phone-agent seller came out Cold.</p>
+      </div>
+      <div>
+        <h3>Quality, from the score</h3>
+        <div class="tiers" aria-label="Cold below 45, warm 45 to 69, hot 70 and above">
+          <div style="flex:45;background:#7c86a3">Cold</div>
+          <div style="flex:25;background:#d98a00">Warm</div>
+          <div style="flex:30;background:#e0115f">Hot</div>
+        </div>
+        <div class="scale"><span>0</span><span>45</span><span>70</span><span>100</span></div>
+        <h3 style="margin-top:20px">Value, from company size</h3>
+        <div class="scroll"><table class="stack">
+          <thead><tr><th>Evidence used (first found)</th><th>High</th><th>Medium</th><th>Low</th></tr></thead>
+          <tbody>
+            <tr><td>Employees or LinkedIn size band</td><td>201+</td><td>51–200</td><td>under 51</td></tr>
+            <tr><td>LinkedIn followers</td><td>5,000+</td><td>1,000+</td><td>under 1,000</td></tr>
+            <tr><td>Google reviews (Maps leads)</td><td>1,000+</td><td>300+</td><td>under 300</td></tr>
+          </tbody>
+        </table></div>
+        <p class="note" style="margin-top:6px">No evidence → "Value ?". People take their company's size.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="record">
+  <div class="wrap">
+    <h2>The lead record every step reads and writes</h2>
+    <p>One shape for companies and people. The client sends picked leads back to the server whole, so step 2 and 3 build on step 1 without a database.</p>
+    <div class="scroll"><table class="stack">
+      <thead><tr><th>Field</th><th>Set by</th><th>Example</th></tr></thead>
+      <tbody>
+        <tr><td><code>kind</code>, <code>name</code>, <code>company</code></td><td>all steps</td><td>company · White Zone Dental Clinic</td></tr>
+        <tr><td><code>companyLinkedinUrl</code>, <code>followers</code>, <code>companySize</code></td><td>step 1</td><td>…/company/white-zone-dental-clinic · 1,200 · 11-50 employees</td></tr>
+        <tr><td><code>signals[]</code> (type hiring / post)</td><td>step 2</td><td>Hiring: Front Desk Executive (LinkedIn job)</td></tr>
+        <tr><td><code>linkedinUrl</code>, <code>title</code></td><td>step 3, post authors</td><td>…/in/rahul-sen · Founder</td></tr>
+        <tr><td><code>score</code>, <code>scoreReasons</code>, <code>scoredBy</code></td><td>score.ts</td><td>72 · decision-maker at an ideal-size clinic group · ai</td></tr>
+        <tr><td><code>tier</code>, <code>value</code></td><td>score.ts</td><td>hot · medium</td></tr>
+        <tr><td><code>id</code></td><td>first step that saw it; kept through merges</td><td>used for picks in the page</td></tr>
+      </tbody>
+    </table></div>
+    <p class="note" style="margin-top:8px">Duplicates merge on company LinkedIn URL, domain or normalised company name (companies), and LinkedIn URL or name at company (people).</p>
+  </div>
+</section>
+
+<section class="band" id="api">
+  <div class="wrap">
+    <h2>API: three POST routes, one shared query</h2>
+    <div class="scroll"><table class="stack">
+      <thead><tr><th>Route</th><th>Body adds</th><th>Search budget</th><th>Returns</th></tr></thead>
+      <tbody>
+        <tr><td><code>GET /api/v2/defaults</code></td><td>—</td><td>0</td><td>default offering, SerpAPI configured</td></tr>
+        <tr><td><code>POST /api/v2/companies</code></td><td>—</td><td>8</td><td rowspan="3">{ leads, scoring, searchesUsed, tookMs }, leads best-first</td></tr>
+        <tr><td><code>POST /api/v2/signals</code></td><td><code>companies[]</code>, <code>deep</code></td><td>4 (+ picks, max 10)</td></tr>
+        <tr><td><code>POST /api/v2/people</code></td><td><code>companies[]</code> (picked)</td><td>picks, max 15</td></tr>
+        <tr><td><code>POST /api/sheet</code></td><td><code>leads[]</code>, <code>search</code></td><td>0</td><td>{ added, skipped, sheetUrl }</td></tr>
+      </tbody>
+    </table></div>
+    <p style="margin-top:12px">Shared query fields:</p>
+    <pre>{ industry, sector?, employeeRanges["11,50"], locations[], intents["whatsapp"], customIntent?, titles[], limit, offering? }</pre>
+    <p class="note" style="margin-top:8px">Errors: 400 for bad input or no SERPAPI_API_KEY; 502 "SerpAPI: …" when Google search fails after the retry.</p>
+  </div>
+</section>
+
+<section class="band" id="limits">
+  <div class="wrap">
+    <h2>Limits to know before relying on it</h2>
+    <ul class="risks">
+      <li><b>LinkedIn is never touched</b>Only Google's copy of public pages. No login, no scraping, so no account bans; but only what Google has indexed is found.</li>
+      <li><b>Company size is approximate</b>The size band filter matches LinkedIn's wording on the page as Google indexed it; small businesses often have thin or missing pages.</li>
+      <li><b>People can be mismatched</b>A similar name can slip through the company check (the test run returned an owner of a different clinic once). Check before outreach.</li>
+      <li><b>Posts include vendors</b>Many sector posts come from software sellers. The AI marks them Cold, but they still appear in the list.</li>
+      <li><b>SerpAPI quota</b>Free plan: 250 searches a month. A full run is roughly 10–20. v1's LinkedIn, Jobs and Maps fallback share the same key.</li>
+      <li><b>No emails here</b>By design: Clay enriches from the sheet. Until the sheet webhook is set, use CSV.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="band" id="files">
+  <div class="wrap">
+    <h2>Config and files</h2>
+    <div class="cols">
+      <div>
+        <h3>server/.env</h3>
+        <div class="scroll"><table class="stack">
+          <thead><tr><th>Variable</th><th>Used for</th></tr></thead>
+          <tbody>
+            <tr><td><code>SERPAPI_API_KEY</code></td><td>all v2 searches (required)</td></tr>
+            <tr><td><code>OPENAI_API_KEY</code>, <code>AI_MODEL</code></td><td>first scorer</td></tr>
+            <tr><td><code>DEEPSEEK_API_KEY</code>, <code>DEEPSEEK_MODEL</code></td><td>fallback scorer</td></tr>
+            <tr><td><code>GOOGLE_SHEET_WEBHOOK_URL</code>, <code>GOOGLE_SHEET_TOKEN</code></td><td>sheet hand-off to Clay</td></tr>
+            <tr><td><code>PROVIDER_TIMEOUT_MS</code></td><td>per-request limit, 45000</td></tr>
+          </tbody>
+        </table></div>
+      </div>
+      <div>
+        <h3>Where the code lives</h3>
+        <div class="scroll"><table class="stack">
+          <thead><tr><th>File</th><th>Role</th></tr></thead>
+          <tbody>
+            <tr><td><code>client/src/LinkedInFinder.tsx</code></td><td>v2 page and step state</td></tr>
+            <tr><td><code>client/src/main.tsx</code></td><td>v2 / v1 tabs</td></tr>
+            <tr><td><code>server/src/routes/v2.ts</code></td><td>routes, validation, budgets, default offering</td></tr>
+            <tr><td><code>server/src/v2/linkedin.ts</code></td><td>queries and parsers</td></tr>
+            <tr><td><code>server/src/pipeline/score.ts</code></td><td>scorer chain, tier, value</td></tr>
+            <tr><td><code>server/src/pipeline/merge.ts</code></td><td>dedupe and signal sharing</td></tr>
+            <tr><td><code>server/tests/v2.test.ts</code></td><td>parsers and the three steps, HTTP stubbed</td></tr>
+          </tbody>
+        </table></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+</body>
+</html>

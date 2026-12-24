@@ -1,10 +1,11 @@
 import type { Provider, SourceId } from "../domain/types";
 import { apolloProvider } from "./apollo";
+import { googleMapsProvider } from "./googleMaps";
 import { hunterProvider } from "./hunter";
 import { metaAdsProvider } from "./metaAds";
 import { googleJobsProvider, linkedinGoogleProvider } from "./serpapi";
 
-export const PROVIDERS: Provider[] = [apolloProvider, linkedinGoogleProvider, hunterProvider, googleJobsProvider, metaAdsProvider];
+export const PROVIDERS: Provider[] = [apolloProvider, googleMapsProvider, linkedinGoogleProvider, hunterProvider, googleJobsProvider, metaAdsProvider];
 
 export const SOURCE_IDS = PROVIDERS.map((p) => p.id) as [SourceId, ...SourceId[]];
 

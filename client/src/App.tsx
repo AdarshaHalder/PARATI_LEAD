@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { downloadCsv } from "./csv";
+import { sendToSheet, type SheetMessage } from "./sheet";
 import type { Lead, Options, SearchResponse, SourceId } from "./types";
 
-const SOURCE_SHORT: Record<SourceId, string> = {
+export const SOURCE_SHORT: Record<SourceId, string> = {
   apollo: "Apollo",
   linkedin_google: "LinkedIn",
   hunter: "Hunter",
   google_jobs: "Jobs",
   meta_ads: "Meta Ads",
+  google_maps: "Maps",
 };
 
 const splitList = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
@@ -16,7 +18,7 @@ function toggle<T>(list: T[], v: T): T[] {
   return list.includes(v) ? list.filter((x) => x !== v) : [...list, v];
 }
 
-export function App() {
+export function App({ nav }: { nav?: React.ReactNode }) {
   const [options, setOptions] = useState<Options | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -29,7 +31,6 @@ export function App() {
   const [titles, setTitles] = useState("");
   const [sources, setSources] = useState<SourceId[]>([]);
   const [limit, setLimit] = useState(50);
-  const [enrichEmails, setEnrichEmails] = useState(false);
   const [adCountries, setAdCountries] = useState("");
 
   const [running, setRunning] = useState(false);
@@ -39,7 +40,9 @@ export function App() {
   const [filter, setFilter] = useState("");
   const [minScore, setMinScore] = useState(0);
   const [kind, setKind] = useState<"all" | "person" | "company">("all");
-  const [onlyEmail, setOnlyEmail] = useState(false);
+
+  const [sheetBusy, setSheetBusy] = useState(false);
+  const [sheetMsg, setSheetMsg] = useState<SheetMessage | null>(null);
 
   useEffect(() => {
     fetch("/api/options")
@@ -71,13 +74,13 @@ export function App() {
           titles: splitList(titles),
           sources,
           limit,
-          enrichEmails,
           adCountries: splitList(adCountries.toUpperCase()),
         }),
       });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
       setResult(body);
+      setSheetMsg(null);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -92,10 +95,19 @@ export function App() {
       (l) =>
         (l.score ?? 0) >= minScore &&
         (kind === "all" || l.kind === kind) &&
-        (!onlyEmail || l.email) &&
         (!f || [l.name, l.title, l.company, l.location, l.domain].some((x) => x?.toLowerCase().includes(f))),
     );
-  }, [result, filter, minScore, kind, onlyEmail]);
+  }, [result, filter, minScore, kind]);
+
+  async function addToSheet() {
+    if (!result) return;
+    setSheetBusy(true);
+    setSheetMsg(null);
+    const q = result.query;
+    const search = [q.industryLabel, q.sectorLabel, q.intentKeywords.slice(0, 3).join(", ")].filter(Boolean).join(" / ");
+    setSheetMsg(await sendToSheet(visible, search));
+    setSheetBusy(false);
+  }
 
   if (loadError) return <div className="center error">{loadError}</div>;
   if (!options) return <div className="center muted">Loading…</div>;
@@ -109,6 +121,7 @@ export function App() {
         <h1>
           <span className="brand">{options.profile.company}</span> Lead Finder
         </h1>
+        {nav}
         <span className="muted small">
           Scoring: {options.ai.configured ? `AI (${options.ai.model})` : "keyword rules — add OPENAI_API_KEY for AI scoring"}
         </span>
@@ -190,10 +203,6 @@ export function App() {
             Max per source
             <input type="number" min={1} max={200} value={limit} onChange={(e) => setLimit(Number(e.target.value) || 50)} />
           </label>
-          <label className="check inline">
-            <input type="checkbox" checked={enrichEmails} onChange={(e) => setEnrichEmails(e.target.checked)} />
-            <span>Find emails <small className="muted block">top 15 leads, uses credits</small></span>
-          </label>
         </div>
 
         {!anyConfigured && <p className="warn">No sources configured yet. Add API keys to <code>server/.env</code> and restart.</p>}
@@ -222,7 +231,6 @@ export function App() {
                 <strong>{result.leads.length}</strong> leads · {result.query.sectorLabel ?? result.query.industryLabel}
                 {result.query.intentKeywords.length > 0 && <> · intent: {result.query.intentKeywords.slice(0, 3).join(", ")}</>}
                 <span className="muted"> · scored by {result.scoring === "none" ? "—" : result.scoring} · {(result.tookMs / 1000).toFixed(1)}s</span>
-                {result.enriched > 0 && <span className="muted"> · {result.enriched} emails found</span>}
               </div>
               <div className="statuses">
                 {result.sources.map((s) => (
@@ -247,13 +255,28 @@ export function App() {
                 Min score {minScore}
                 <input type="range" min={0} max={100} step={5} value={minScore} onChange={(e) => setMinScore(Number(e.target.value))} />
               </label>
-              <label className="check inline">
-                <input type="checkbox" checked={onlyEmail} onChange={(e) => setOnlyEmail(e.target.checked)} /> With email
-              </label>
+              <button
+                type="button"
+                className="primary"
+                onClick={addToSheet}
+                disabled={!visible.length || sheetBusy || !options.sheet.configured}
+                title={options.sheet.configured ? "Append these leads to the Google Sheet for Clay enrichment" : "Set GOOGLE_SHEET_WEBHOOK_URL in server/.env"}
+              >
+                {sheetBusy ? "Adding…" : `Add to Google Sheet (${visible.length})`}
+              </button>
               <button type="button" onClick={() => downloadCsv(visible, fileName)} disabled={!visible.length}>
                 Export CSV ({visible.length})
               </button>
             </div>
+            {!options.sheet.configured && (
+              <div className="note skipped">Google Sheet not connected: set GOOGLE_SHEET_WEBHOOK_URL in server/.env (see integrations/google-sheet/Code.gs).</div>
+            )}
+            {sheetMsg && (
+              <div className={`note ${sheetMsg.ok ? "ok" : "error"}`}>
+                {sheetMsg.text}
+                {sheetMsg.url && <> <a href={sheetMsg.url} target="_blank" rel="noreferrer">Open sheet ↗</a></>}
+              </div>
+            )}
 
             {visible.length === 0 ? (
               <div className="empty muted">No leads match. Try a broader sector, fewer filters, or more sources.</div>
@@ -278,16 +301,26 @@ export function App() {
   );
 }
 
-function scoreClass(score = 0) {
+export function scoreClass(score = 0) {
   return score >= 75 ? "hot" : score >= 50 ? "warm" : "cold";
 }
 
-function LeadRow({ lead: l }: { lead: Lead }) {
+const TIER_LABEL = { hot: "Hot", warm: "Warm", cold: "Cold" } as const;
+const VALUE_LABEL = { high: "High value", medium: "Medium value", low: "Low value", unknown: "Value ?" } as const;
+
+export function LeadRow({ lead: l, selected, onToggle }: { lead: Lead; selected?: boolean; onToggle?: () => void }) {
   const site = l.website ?? (l.domain ? `https://${l.domain}` : undefined);
   return (
-    <tr>
+    <tr className={selected ? "selected" : undefined}>
+      {onToggle && (
+        <td className="pick">
+          <input type="checkbox" checked={Boolean(selected)} onChange={onToggle} aria-label={`Select ${l.name}`} />
+        </td>
+      )}
       <td>
-        <span className={`score ${scoreClass(l.score)}`} title={l.scoredBy === "ai" ? "AI score" : "Keyword score"}>{l.score ?? "—"}</span>
+        <span className={`score ${l.tier ?? scoreClass(l.score)}`} title={l.scoredBy === "ai" ? "AI score" : "Keyword score"}>{l.score ?? "—"}</span>
+        {l.tier && <div className={`badge ${l.tier}`}>{TIER_LABEL[l.tier]}</div>}
+        {l.value && <div className={`badge value-${l.value}`}>{VALUE_LABEL[l.value]}</div>}
       </td>
       <td>
         <div className="name">{l.kind === "company" ? "🏢 " : ""}{l.name}</div>
@@ -298,23 +331,27 @@ function LeadRow({ lead: l }: { lead: Lead }) {
       <td>
         {l.kind === "person" && <div>{l.company ?? "—"}</div>}
         {site && <a className="small" href={site} target="_blank" rel="noreferrer">{l.domain ?? site}</a>}
-        <div className="muted small">{[l.industry, l.employees ? `${l.employees} employees` : undefined].filter(Boolean).join(" · ")}</div>
+        {l.companyLinkedinUrl && l.kind === "company" && (
+          <a className="small block" href={l.companyLinkedinUrl} target="_blank" rel="noreferrer">LinkedIn page ↗</a>
+        )}
+        <div className="muted small">
+          {[l.industry, l.employees ? `${l.employees} employees` : l.companySize, l.followers ? `${l.followers.toLocaleString()} followers` : undefined]
+            .filter(Boolean)
+            .join(" · ")}
+        </div>
       </td>
       <td className="contact">
-        {l.email ? (
-          <a href={`mailto:${l.email}`}>{l.email}</a>
-        ) : l.emailAvailable ? (
-          <span className="muted small">email available (enable “Find emails”)</span>
-        ) : null}
+        {l.email && <a href={`mailto:${l.email}`}>{l.email}</a>}
+        {l.phone && <a className="small block" href={`tel:${l.phone.replace(/\s+/g, "")}`}>{l.phone}</a>}
         {l.emailConfidence !== undefined && <span className="muted small"> {l.emailConfidence}%</span>}
-        {(l.linkedinUrl ?? l.companyLinkedinUrl) && (
-          <a className="small block" href={l.linkedinUrl ?? l.companyLinkedinUrl} target="_blank" rel="noreferrer">LinkedIn ↗</a>
+        {(l.kind === "person" ? l.linkedinUrl : l.companyLinkedinUrl ? undefined : l.linkedinUrl) && (
+          <a className="small block" href={l.linkedinUrl} target="_blank" rel="noreferrer">LinkedIn ↗</a>
         )}
       </td>
       <td className="why">
-        {l.signals.filter((s) => s.type !== "profile").slice(0, 2).map((s, i) => (
+        {l.signals.filter((s) => s.type !== "profile").slice(0, 3).map((s, i) => (
           <div key={i} className="signal">
-            {s.type === "hiring" ? "📢 " : s.type === "advertising" ? "📣 " : "• "}
+            {s.type === "hiring" ? "📢 " : s.type === "advertising" ? "📣 " : s.type === "listing" ? "📍 " : s.type === "post" ? "💬 " : "• "}
             {s.url ? <a href={s.url} target="_blank" rel="noreferrer">{s.text}</a> : s.text}
           </div>
         ))}

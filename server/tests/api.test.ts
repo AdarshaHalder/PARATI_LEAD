@@ -1,7 +1,7 @@
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app";
-import { setOpenAI } from "../src/pipeline/score";
+import { setDeepSeek, setOpenAI } from "../src/pipeline/score";
 
 /** Routes stubbed fetch calls by host/path and records them. */
 function stubFetch(routes: Record<string, (url: URL) => { status?: number; body: unknown }>) {
@@ -31,7 +31,10 @@ const query = {
   limit: 10,
 };
 
-beforeEach(() => setOpenAI(null));
+beforeEach(() => {
+  setOpenAI(null);
+  setDeepSeek(null);
+});
 afterEach(() => vi.unstubAllGlobals());
 
 describe("GET /api/options", () => {
@@ -110,20 +113,143 @@ describe("POST /api/search", () => {
     expect(res.body.leads[1].scoredBy).toBe("keywords");
   });
 
-  it("enriches top people with emails when asked", async () => {
-    const calls = stubFetch({
-      "mixed_people/api_search": () => ({ body: { people: [{ id: "a1", first_name: "Jane", last_name_obfuscated: "D***", title: "COO", has_email: true, organization: { name: "Acme" } }] } }),
-      "people/match": () => ({ body: { person: { email: "jane@acme.com", last_name: "Doe", name: "Jane Doe" } } }),
+  it("falls back to DeepSeek when OpenAI is out of credit, and stops calling OpenAI", async () => {
+    const people = Array.from({ length: 45 }, (_, i) => ({ id: `a${i}`, name: `Person ${i}`, title: "COO", organization: { name: `Co ${i}` } }));
+    stubFetch({ "api.apollo.io": () => ({ body: { people } }) });
+    const parse = vi.fn(async () => {
+      throw Object.assign(new Error("429 You have no credits remaining"), { status: 429 });
     });
-    const res = await request(app).post("/api/search").send({ ...query, sources: ["apollo"], enrichEmails: true }).expect(200);
-    expect(res.body.enriched).toBe(1);
-    expect(res.body.leads[0]).toMatchObject({ name: "Jane Doe", email: "jane@acme.com" });
-    expect(calls.some((u) => u.pathname.endsWith("/people/match") && u.searchParams.get("id") === "a1")).toBe(true);
+    const create = vi.fn(async ({ messages, response_format }: any) => {
+      expect(response_format).toEqual({ type: "json_object" });
+      expect(messages[0].content).toContain("Reply with JSON only");
+      const leads = JSON.parse(messages[1].content);
+      return { choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ scores: leads.map((l: any) => ({ id: l.id, score: 77, reasons: ["COO"] })) }) } }] };
+    });
+    setOpenAI({ chat: { completions: { parse } } } as any);
+    setDeepSeek({ chat: { completions: { create } } } as any);
+
+    const res = await request(app).post("/api/search").send({ ...query, sources: ["apollo"], limit: 45 }).expect(200);
+    expect(parse).toHaveBeenCalledOnce();
+    expect(create).toHaveBeenCalledTimes(3);
+    expect(res.body.scoring).toBe("ai");
+    expect(res.body.leads.every((l: any) => l.score === 77 && l.scoredBy === "ai")).toBe(true);
   });
 
   it("skips Google Jobs without an intent", async () => {
     stubFetch({});
     const res = await request(app).post("/api/search").send({ ...query, intents: [], sources: ["google_jobs"] }).expect(200);
     expect(res.body.sources[0]).toMatchObject({ status: "skipped", message: expect.stringContaining("intent") });
+  });
+});
+
+describe("POST /api/sheet", () => {
+  const leads = [
+    { kind: "person", name: "Jane Doe", title: "COO", company: "Acme", domain: "acme.com", linkedinUrl: "https://www.linkedin.com/in/janedoe",
+      score: 80, sources: ["apollo"], signals: [{ text: "=HYPERLINK(\"x\")" }], scoreReasons: ["COO"] },
+    { kind: "company", name: "ShipCo", domain: "shipco.com", sources: ["hunter"], signals: [] },
+  ];
+
+  it("sends Clay-ready rows with the token and reports what was added", async () => {
+    let sent: any;
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      sent = JSON.parse(String(init.body));
+      return new Response(JSON.stringify({ ok: true, added: 1, skipped: 1, sheetUrl: "https://docs.google.com/x" }));
+    }));
+    const res = await request(app).post("/api/sheet").send({ search: "Logistics / Freight", leads }).expect(200);
+    expect(res.body).toEqual({ added: 1, skipped: 1, sheetUrl: "https://docs.google.com/x" });
+    expect(sent.token).toBe("test-token");
+    const col = (row: unknown[], name: string) => row[sent.columns.indexOf(name)];
+    const [jane, ship] = sent.rows;
+    expect(col(jane, "Lead Key")).toBe("https://www.linkedin.com/in/janedoe");
+    expect(col(jane, "First Name")).toBe("Jane");
+    expect(col(jane, "Last Name")).toBe("Doe");
+    expect(col(jane, "Company Domain")).toBe("acme.com");
+    expect(col(jane, "Signals")).toBe("'=HYPERLINK(\"x\")");
+    expect(col(ship, "Lead Key")).toBe("company:shipco@shipco.com");
+    expect(col(ship, "Company")).toBe("ShipCo");
+    expect(sent.rows.every((r: unknown[]) => r.length === sent.columns.length)).toBe(true);
+  });
+
+  it("surfaces an Apps Script error as 502", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: false, error: "bad token" }))));
+    const res = await request(app).post("/api/sheet").send({ leads }).expect(502);
+    expect(res.body.error).toMatch(/bad token/);
+  });
+
+  it("rejects an empty list", async () => {
+    await request(app).post("/api/sheet").send({ leads: [] }).expect(400);
+  });
+});
+
+describe("Google Maps source (Composio)", () => {
+  it("searches sector × location, maps places to companies and skips closed ones", async () => {
+    const bodies: any[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      expect(url).toContain("backend.composio.dev/api/v3/tools/execute/GOOGLE_MAPS_TEXT_SEARCH");
+      expect((init.headers as Record<string, string>)["x-api-key"]).toBe("test-composio");
+      const body = JSON.parse(String(init.body));
+      bodies.push(body);
+      const places = body.arguments.textQuery.startsWith("dental clinic")
+        ? [
+            { id: "p1", displayName: { text: "Smile Dental" }, websiteUri: "https://www.smiledental.in/", internationalPhoneNumber: "+91 33 1234 5678",
+              formattedAddress: "12 Park St, Kolkata, India", rating: 4.7, userRatingCount: 210, primaryTypeDisplayName: { text: "Dentist" },
+              addressComponents: [{ longText: "Kolkata", types: ["locality"] }, { longText: "India", types: ["country"] }], googleMapsUri: "https://maps.google.com/?cid=1" },
+            { id: "p2", displayName: { text: "Closed Dental" }, businessStatus: "CLOSED_PERMANENTLY" },
+          ]
+        : [{ id: "p1", displayName: { text: "Smile Dental" } }];
+      return new Response(JSON.stringify({ successful: true, data: { places } }));
+    }));
+    const res = await request(app).post("/api/search")
+      .send({ industry: "healthcare", sector: "dental", locations: ["Kolkata"], sources: ["google_maps"], limit: 30 }).expect(200);
+    expect(res.body.sources[0]).toMatchObject({ source: "google_maps", status: "ok", count: 1 });
+    expect(bodies[0]).toMatchObject({ user_id: "zynth-leadfinder", arguments: { textQuery: "dental clinic in Kolkata", maxResultCount: 20 } });
+    expect(res.body.leads).toHaveLength(1);
+    expect(res.body.leads[0]).toMatchObject({
+      kind: "company", name: "Smile Dental", domain: "smiledental.in", phone: "+91 33 1234 5678",
+      address: "12 Park St, Kolkata, India", location: "Kolkata, India", industry: "Dentist", sources: ["google_maps"],
+    });
+    expect(res.body.leads[0].signals[0].text).toContain("4.7★ from 210 Google reviews");
+  });
+
+  it("reports an error when both Composio and the SerpAPI fallback fail", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+      url.includes("composio")
+        ? new Response(JSON.stringify({ successful: false, error: "No connected account found" }))
+        : new Response(JSON.stringify({ error: "Invalid API key" }), { status: 401 })));
+    const res = await request(app).post("/api/search").send({ industry: "healthcare", sector: "dental", sources: ["google_maps"] }).expect(200);
+    expect(res.body.sources[0]).toMatchObject({ status: "error", message: expect.stringContaining("Invalid API key") });
+  });
+});
+
+describe("Google Maps fallback", () => {
+  it("falls back to SerpAPI google_maps when Composio's quota is used up", async () => {
+    const quota = JSON.stringify({ error: { code: 429, message: "Quota exceeded for quota metric 'SearchTextRequest'" } });
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      calls.push(url);
+      if (url.includes("composio")) return new Response(JSON.stringify({ successful: false, error: quota }));
+      return new Response(JSON.stringify({ local_results: [
+        { title: "Teeth Care", place_id: "c1", website: "https://teethcare.in/x?utm=1", phone: "+91 62909 41883", address: "Ballygunge, Kolkata", rating: 4.9, reviews: 1004, type: "Dental clinic" },
+      ] }));
+    }));
+    const res = await request(app).post("/api/search")
+      .send({ industry: "healthcare", sector: "dental", locations: ["Kolkata"], sources: ["google_maps"], limit: 5 }).expect(200);
+    expect(res.body.sources[0]).toMatchObject({ status: "ok", count: 1 });
+    expect(calls.filter((u) => u.includes("composio"))).toHaveLength(1);
+    expect(calls.some((u) => u.includes("engine=google_maps") && u.includes("Kolkata"))).toBe(true);
+    expect(res.body.leads[0]).toMatchObject({ name: "Teeth Care", domain: "teethcare.in", phone: "+91 62909 41883", location: "Kolkata", industry: "Dental clinic" });
+  });
+});
+
+describe("APP_PASSWORD", () => {
+  it("asks for the password on pages and API calls, but not on the health check", async () => {
+    const { basicAuth } = await import("../src/lib/auth");
+    const express = (await import("express")).default;
+    const locked = express().use(basicAuth("s3cret")).get("/api/health", (_q, r) => r.json({ ok: true })).get("/api/options", (_q, r) => r.json({ ok: true }));
+    await request(locked).get("/api/health").expect(200);
+    const denied = await request(locked).get("/api/options").expect(401);
+    expect(denied.headers["www-authenticate"]).toMatch(/^Basic/);
+    await request(locked).get("/api/options").auth("anyone", "wrong").expect(401);
+    await request(locked).get("/api/options").auth("anyone", "s3cret").expect(200);
   });
 });

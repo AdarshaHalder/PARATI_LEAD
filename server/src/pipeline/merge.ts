@@ -62,6 +62,8 @@ export function mergeLeads(leads: Lead[]): Lead[] {
     for (const s of employer.signals) if (s.type !== "profile" && !seen.has(s.text)) person.signals.push({ ...s, text: `${employer.name}: ${s.text}` });
     person.domain ??= employer.domain;
     person.employees ??= employer.employees;
+    person.companySize ??= employer.companySize;
+    person.followers ??= employer.followers;
     person.industry ??= employer.industry;
   }
   return out;

@@ -40,7 +40,7 @@ export function mapApolloPerson(p: any): Lead {
 /**
  * Apollo People API Search (`mixed_people/api_search`): filters people by title, location and
  * their company's keyword tags and headcount. It costs no credits but hides emails and may
- * obfuscate last names; `enrichApolloPerson` reveals them (one credit per person).
+ * obfuscate last names; Clay fills them in later.
  * Requires a master API key.
  */
 export const apolloProvider: Provider = {
@@ -74,19 +74,3 @@ export const apolloProvider: Provider = {
     return leads.slice(0, q.limit);
   },
 };
-
-/** People Enrichment: reveals email, full name and LinkedIn URL for an Apollo person id. */
-export async function enrichApolloPerson(apolloId: string): Promise<Partial<Lead>> {
-  const data = await requestJson(`${BASE}/people/match`, {
-    method: "POST",
-    headers: headers(),
-    query: { id: apolloId, reveal_personal_emails: false },
-  });
-  const p = data.person ?? {};
-  return {
-    email: realEmail(p.email),
-    lastName: p.last_name ?? undefined,
-    name: p.name ?? undefined,
-    linkedinUrl: p.linkedin_url ?? undefined,
-  };
-}

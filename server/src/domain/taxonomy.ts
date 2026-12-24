@@ -153,6 +153,12 @@ export interface Intent {
 
 export const INTENTS: Intent[] = [
   {
+    id: "whatsapp", label: "WhatsApp automation",
+    keywords: ["whatsapp", "whatsapp business", "customer support", "chatbot", "appointment booking", "customer queries", "live chat"],
+    hiringTitles: ["customer support executive", "customer care executive", "telecaller", "front desk executive", "customer service representative", "inside sales executive"],
+    buyerTitles: ["Founder", "Owner", "CEO", "COO", "Head of Customer Support", "Head of Customer Experience", "Head of Marketing", "Operations Manager"],
+  },
+  {
     id: "automation", label: "Automation",
     keywords: ["automation", "workflow automation", "process automation", "rpa"],
     hiringTitles: ["automation engineer", "rpa developer", "process automation specialist"],

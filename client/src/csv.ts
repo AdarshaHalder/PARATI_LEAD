@@ -10,6 +10,8 @@ const COLUMNS: Array<[string, (l: Lead) => unknown]> = [
   ["Email", (l) => l.email],
   ["Email confidence", (l) => l.emailConfidence],
   ["LinkedIn", (l) => l.linkedinUrl ?? l.companyLinkedinUrl],
+  ["Phone", (l) => l.phone],
+  ["Address", (l) => l.address],
   ["Location", (l) => l.location],
   ["Industry", (l) => l.industry],
   ["Employees", (l) => l.employees],

@@ -6,7 +6,8 @@ import { cleanLinkedinUrl, makeLead } from "../src/lib/normalize";
 import { mergeLeads } from "../src/pipeline/merge";
 import { keywordScore } from "../src/pipeline/score";
 import { mapApolloPerson } from "../src/providers/apollo";
-import { discoverQuery, mapDomainSearchEmails } from "../src/providers/hunter";
+import { mapSerpPlace, ownDomain } from "../src/providers/googleMaps";
+import { discoverQuery } from "../src/providers/hunter";
 import { mapAdsToCompanies } from "../src/providers/metaAds";
 import { linkedinXrayQuery, mapJob, parseLinkedinTitle } from "../src/providers/serpapi";
 
@@ -19,7 +20,6 @@ const base: SearchQuery = {
   titles: [],
   sources: ["apollo"],
   limit: 20,
-  enrichEmails: false,
   adCountries: [],
 };
 
@@ -82,13 +82,6 @@ describe("provider mappers", () => {
     const job = mapJob({ company_name: "ShipCo", title: "Automation Engineer", via: "LinkedIn", location: "Mumbai" }, "automation engineer freight")!;
     expect(job.signals[0]).toMatchObject({ type: "hiring", text: "Hiring: Automation Engineer (LinkedIn)" });
 
-    const people = mapDomainSearchEmails({ domain: "shipco.com", organization: "ShipCo", emails: [
-      { value: "a@shipco.com", first_name: "Anu", last_name: "K", position: "CEO", confidence: 94 },
-      { value: "info@shipco.com" },
-    ] });
-    expect(people).toHaveLength(1);
-    expect(people[0]).toMatchObject({ name: "Anu K", email: "a@shipco.com", emailConfidence: 94, domain: "shipco.com" });
-
     const ads = mapAdsToCompanies([
       { page_id: "9", page_name: "ShipCo", ad_creative_bodies: ["Ship faster"], ad_delivery_start_time: "2026-11-01T00:00:00+0000" },
       { page_id: "9", page_name: "ShipCo", ad_creative_bodies: ["Another"] },
@@ -134,5 +127,25 @@ describe("keywordScore", () => {
     expect(s1.score).toBeGreaterThan(70);
     expect(s2.score).toBeLessThan(25);
     expect(s1.reasons).toEqual(expect.arrayContaining(["Target buyer title (Head of Operations)", "Hiring for intent-related roles"]));
+  });
+});
+
+
+describe("Google Maps mapping and scoring", () => {
+  it("drops non-company hosts as domains but keeps the website", () => {
+    expect(ownDomain("https://sites.google.com/view/x")).toBeUndefined();
+    expect(ownDomain("https://www.facebook.com/clinic")).toBeUndefined();
+    expect(ownDomain("https://smile.in/a")).toBe("https://smile.in/a");
+    const l = mapSerpPlace({ title: "X Dental", website: "https://sites.google.com/view/x", reviews: 700, rating: 4.8 }, "dental clinic in Kolkata", "Kolkata")!;
+    expect(l.domain).toBeUndefined();
+    expect(l.website).toBe("https://sites.google.com/view/x");
+  });
+
+  it("scores busy businesses with their own website higher", () => {
+    const q = resolveQuery({ ...base, industry: "healthcare", sector: "dental" });
+    const busy = mapSerpPlace({ title: "Busy Dental", website: "https://busy.in", reviews: 900, rating: 4.9, type: "Dental clinic" }, "dental clinic in Kolkata")!;
+    const tiny = mapSerpPlace({ title: "Tiny Dental", reviews: 5, rating: 5, type: "Dental clinic" }, "dental clinic in Kolkata")!;
+    expect(keywordScore(busy, q).score).toBeGreaterThan(keywordScore(tiny, q).score + 15);
+    expect(keywordScore(busy, q).reasons.join(" ")).toMatch(/900 Google reviews/);
   });
 });

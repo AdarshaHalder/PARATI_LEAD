@@ -1,11 +1,11 @@
-export type SourceId = "apollo" | "hunter" | "linkedin_google" | "google_jobs" | "meta_ads";
+export type SourceId = "apollo" | "hunter" | "linkedin_google" | "google_jobs" | "meta_ads" | "google_maps";
 
 export type LeadKind = "person" | "company";
 
 /** A buying-intent or fit signal attached to a lead, always with where it came from. */
 export interface Signal {
   source: SourceId;
-  type: "hiring" | "advertising" | "keyword" | "profile";
+  type: "hiring" | "advertising" | "keyword" | "profile" | "listing" | "post";
   text: string;
   url?: string;
 }
@@ -28,9 +28,19 @@ export interface Lead {
   emailConfidence?: number;
   /** True when the provider says an email exists but did not reveal it (e.g. Apollo search). */
   emailAvailable?: boolean;
+  phone?: string;
+  /** Google Maps rating and number of reviews: a proxy for how busy a local business is. */
+  rating?: number;
+  reviewCount?: number;
+  /** Full street address (Google Maps). */
+  address?: string;
   location?: string;
   industry?: string;
   employees?: number;
+  /** LinkedIn company-size band, e.g. "51-200 employees". */
+  companySize?: string;
+  /** LinkedIn followers of the company page. */
+  followers?: number;
   description?: string;
   sources: SourceId[];
   /** Provider-side ids we may need for enrichment, keyed by source. */
@@ -39,6 +49,10 @@ export interface Lead {
   score?: number;
   scoreReasons?: string[];
   scoredBy?: "ai" | "keywords";
+  /** Quality from the score: hot ≥ 70, warm 45–69, cold below. */
+  tier?: "hot" | "warm" | "cold";
+  /** Deal value from company size (employees, size band, followers or reviews). */
+  value?: "high" | "medium" | "low" | "unknown";
 }
 
 export interface SearchQuery {
@@ -52,8 +66,8 @@ export interface SearchQuery {
   titles: string[];
   sources: SourceId[];
   limit: number;
-  /** Reveal emails with Apollo enrichment (spends Apollo credits) / Hunter domain search. */
-  enrichEmails: boolean;
+  /** What the seller offers, for scoring; defaults to the Zynth.ai profile's offering. */
+  offering?: string;
   /** For Meta Ad Library: ISO country codes; commercial ads are only returned for EU countries. */
   adCountries: string[];
 }
